@@ -12,7 +12,7 @@ const map = L.map('map', { zoomSnap: .5 }).setView([39.0, -120.12], 10);
 map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
 const usgs = (n, o) => L.tileLayer(`https://basemap.nationalmap.gov/arcgis/rest/services/${n}/MapServer/tile/{z}/{y}/{x}`, { maxNativeZoom: 16, maxZoom: 18, attribution: 'U.S. Geological Survey', ...o });
 const topo = usgs('USGSTopo').addTo(map);
-L.control.layers({ 'Topo map': topo, 'Satellite': usgs('USGSImageryTopo') }, null, { position: 'topright' }).addTo(map); L.control.scale().addTo(map);
+L.control.layers({ 'Topo map': topo, 'Satellite': usgs('USGSImageryOnly') }, null, { position: 'topright' }).addTo(map); L.control.scale().addTo(map);
 fetch('/tour/data.json').then(r => r.json()).then(d => L.polygon(d.zone.map(r => r.map(([o, a]) => [a, o])), { color: '#241a36', weight: 2, dashArray: '6 5', fill: false, interactive: false }).addTo(map)).catch(() => {});
 const drawn = L.layerGroup().addTo(map); let shade = null;
 const hex = h => [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
