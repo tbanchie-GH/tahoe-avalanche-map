@@ -158,7 +158,7 @@ function caltopo() { // CalTopo opens whatever map objects its link carries, so 
   r.stats.streams.forEach(o => mk(o.ll, 'Creek crossing' + (o.name ? ': ' + o.name : ''), '#009AFF', 'The line crosses a mapped stream here. Snow bridges were not checked.'));
   const fill = (rings, title, color, description) => rings.length && add({ type: 'Polygon', coordinates: stitch(rings) }, { title, description, stroke: color, 'stroke-width': 1, 'stroke-opacity': 0, fill: color, 'fill-opacity': .35, class: 'Shape' });
   fill(r.shapes.below, 'Below other slopes over 30 degrees (yellow)', '#FFE13C', 'Estimate, within a mile of the line. A slide from a slope over 30 degrees that is not in the day\'s problem list could reach here.');
-  fill(r.shapes.runout, 'Estimated runout from problem slopes (orange)', '#F7941E', `Estimate, within a mile of the line, for the ${d} forecast. Measured at a 24 degree angle down from the problem slopes. It is not from the avalanche center, and a large slide can run farther.`);
+  fill(r.shapes.runout, 'Estimated runout from problem slopes (light orange)', '#F7941E', `Estimate, within a mile of the line, for the ${d} forecast. Measured at a 24 degree angle down from the problem slopes. It is not from the avalanche center, and a large slide can run farther.`);
   const c = map.getCenter(), z = Math.max(11, Math.min(15, Math.round(map.getZoom())));
   return `https://caltopo.com/map.html#ll=${c.lat.toFixed(5)},${c.lng.toFixed(5)}&z=${z}&b=mbt&a=${layers.map(l => l.properties.alias).join(',')}&cl=${CT.pack({ cfglayers: layers, tour: F, area: [CT.area()] })}`;
 }
