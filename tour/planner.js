@@ -52,7 +52,7 @@ function render() {
     li.querySelector('.rm').onclick = () => { pts.splice(i, 1); touched(); }; const up = li.querySelector('.up'); if (up) up.onclick = () => { [pts[i - 1], pts[i]] = [pts[i], pts[i - 1]]; touched(); }; $('pts').append(li);
   });
   const both = pts.length > 1; if (!both) adding = false;
-  $('hint').textContent = !pts.length ? 'Or skip CalTopo and click this map to set your start.' : !both ? 'Now click where you want to end.' : adding ? 'Click the map to place the midpoint.' : `The line visits your points in this order. Drag a point to move it.${unused.length ? ` Markers not used: ${unused.join(', ')}.` : ''}`;
+  $('hint').textContent = !pts.length ? 'Or skip CalTopo and click this map to set your start.' : !both ? 'Now click where you want to end.' : adding ? 'Click the map to place the midpoint.' : `The line visits your points in this order. Drag a point to move it.${unused.length ? ` Markers not used: ${unused.join(', ')}. To use one as a stop, give it a number, such as Midpoint 1.` : ''}`;
   $('edit').hidden = !pts.length; $('mid').disabled = !both || pts.length >= MAX; $('loop').disabled = pts.length >= MAX; $('mid').setAttribute('aria-pressed', adding); $('redraw').hidden = !both || !edited;
   map.getContainer().style.cursor = both && !adding ? '' : 'crosshair';
 }
@@ -68,7 +68,7 @@ function mapId(v) {
 // A map can have several ends, such as End and End 2: the tour carries on through each, and the last one is the finish.
 // Midpoints keep their order and so do ends. How they mix is whichever makes the shortest trip; the page shows the order and lets people change it.
 function take(a) {
-  const num = p => +(p.name.match(/\d+/) || [1])[0], pick = re => a.filter(p => re.test(p.name)).sort((x, y) => num(x) - num(y)), s = pick(/^start/i), e = pick(/^(end|finish|dest)/i), m = pick(/^mid/i);
+  const num = p => +(p.name.match(/\d+/) || [1])[0], isS = /^\s*start/i, isE = /^\s*(z?end|finish|dest)/i, pick = re => a.filter(p => re.test(p.name)).sort((x, y) => num(x) - num(y)), s = pick(isS), e = pick(isE), m = a.filter(p => !isS.test(p.name) && !isE.test(p.name)).sort((x, y) => num(x) - num(y));
   if (!s.length || !e.length) oops(`That map has no marker named ${!s.length && !e.length ? 'Start or End' : !s.length ? 'Start' : 'End'}. Name your markers in CalTopo, then read the map again.`);
   if (s.length > 1) oops('That map has more than one Start. Keep one, then read the map again.'); if (1 + m.length + e.length > MAX) oops(`That map has more than ${MAX} tour points. Remove some, then read the map again.`);
   for (const l of [m, e]) for (let i = 1; i < l.length; i++) if (num(l[i]) === num(l[i - 1])) oops(`“${l[i - 1].name}” and “${l[i].name}” have the same number, so their order isn’t clear. Number them, such as Midpoint 1 and Midpoint 2, then read the map again.`);
@@ -108,7 +108,8 @@ function result(r, q) {
     const k = key.getContainer(); k.hidden = false; k.innerHTML = P.probs.map((p, i) => [`#${COLORS[i % 5]}`, p.name]).concat([['#f7941e', 'Runout from those, estimated'], ['#5a5064', 'Other slopes over 30°'], ['#ffe13c', 'Below other slopes over 30°']]).map(([c, t]) => `<div><i style="background:${c}"></i>${esc(t)}</div>`).join(''); }
   if (!r.ok) {
     (r.blocks || []).forEach(b => spot([b.lon, b.lat], '#ed1c24', 'In the way: ' + KIND[b.kind]));
-    show(`<h2>No line drawn</h2><div class="note red"><p><b>${esc(r.reason)}</b></p>${r.detail ? `<p>${esc(r.detail)}</p>` : ''}${r.blocks?.length && !/Move it/.test(r.reason) ? `<p>In the way: ${[...new Set(r.blocks.map(b => KIND[b.kind]))].join(', ')}. The red dots on the map show where.</p>` : ''}</div><p>Try a midpoint that leads around it, or a different destination. If you change the CalTopo map, read it again here.</p>`);
+    show(`<h2>No line drawn</h2><div class="note red"><p><b>${esc(r.reason)}</b></p>${r.detail ? `<p>${esc(r.detail)}</p>` : ''}${r.blocks?.length && !/Move it/.test(r.reason) ? `<p>In the way: ${[...new Set(r.blocks.map(b => KIND[b.kind]))].join(', ')}. The red dots on the map show where.</p>` : ''}</div>${r.moves?.length ? `<p>The nearest spot the line can use:</p><ul>${r.moves.map(m => `<li>${esc(m.name)}: about ${nf(m.ft)} ft ${m.dir}</li>`).join('')}</ul><div class="row"><button class="main" id="mv">Move ${r.moves.length > 1 ? 'them' : esc(r.moves[0].name)} there and redraw</button></div><p class="by">Check the new spot on the map. It only changes here, not in your CalTopo map.</p>` : '<p>Try a midpoint that leads around it, or a different destination. If you change the CalTopo map, read it again here.</p>'}`);
+    if (r.moves?.length) $('mv').onclick = () => { for (const m of r.moves) { const p = pts.find(p => p.name === m.name); if (p) { p.lat = m.lat; p.lon = m.lon; } } touched(); draw(); };
     if (r.blocks?.length) fit([...q.points.map(p => [p.lat, p.lon]), ...r.blocks.map(b => [b.lat, b.lon])]); return;
   }
   last = { r, q, P, layers }; const top = Math.max(...Object.values(P.danger[0])), s = r.stats, ll = l => l.map(([o, a]) => [a, o]);
@@ -123,7 +124,7 @@ function result(r, q) {
 <p><b>${s.transitions.length ? `${s.transitions.length} transition${s.transitions.length > 1 ? 's' : ''}` : 'No transitions'}</b>${s.transitions.length ? ': ' + s.transitions.map(t => `skins ${t.to === 'down' ? 'off' : 'on'} at ${r10(t.ft)} ft`).join(', ') : ''}.</p>
 <div id="chart"></div><p class="by" id="readout">Solid line: climb. Dashed line: descent.${s.overhead.length ? ' Yellow: below other steep slopes.' : ''}</p>
 <h3>Check these yourself</h3><ul class="weak">${weak.join('')}</ul>
-<div class="row"><a class="btn main" id="ct" target="_blank" rel="noopener">Open the line in CalTopo</a></div><div class="row"><button id="cp">Copy that link</button><button id="gpx">Download GPX</button></div><p class="by" id="cpm" role="status">It opens as a new CalTopo map with the line, your points and today’s problem layers. Save it there to keep it.</p>`);
+<div class="row"><a class="btn main" id="ct" target="_blank" rel="noopener">Open the line in CalTopo</a></div><div class="row"><button id="cp">Copy that link</button><button id="gpx">Download GPX</button></div><p class="by" id="cpm" role="status">It opens as a new CalTopo map with the line, your points, the problem slopes, creek crossings, and the estimated runout within a mile of the line. Save it there to keep it.</p>`);
   document.querySelectorAll('[data-o]').forEach(b => { b.onclick = () => { const o = s.overhead[b.dataset.o]; map.setView([o.ll[1], o.ll[0]], 16); }; });
   const url = caltopo(); $('ct').href = url; $('gpx').onclick = () => save(`tour-line-${day()}.gpx`, gpx(), 'application/gpx+xml');
   $('cp').onclick = async () => { try { await navigator.clipboard.writeText(url); $('cpm').textContent = 'Link copied. Anyone can open it. The line is only good until the forecast expires.'; } catch { $('cpm').textContent = 'Copying was blocked. Open the map and copy its address instead.'; } }; chart(r);
@@ -148,6 +149,10 @@ function caltopo() { // CalTopo opens whatever map objects its link carries, so 
   const line = r.runs.flatMap((x, i) => i ? x.line.slice(1) : x.line).map(rd); add({ type: 'LineString', coordinates: line }, { title: `DRAFT tour line (${d} forecast)`, description: about(), stroke: '#0055FF', 'stroke-width': 4, 'stroke-opacity': 1, pattern: 'solid', class: 'Shape' });
   q.points.forEach(p => mk([p.lon, p.lat], p.name, '#FF0000')); r.stats.transitions.forEach(t => mk(t.ll, t.to === 'down' ? 'Skins off' : 'Skins on', '#0055FF', `About ${r10(t.ft)} ft`));
   r.stats.overhead.forEach(o => mk(o.ll, 'Check: below 30+ degree slopes', '#FFAA00', `About ${r10(Math.max(10, o.ft))} ft of the line here is below slopes over 30 degrees that are not in the day's problem list.`));
+  r.stats.streams.forEach(o => mk(o.ll, 'Creek crossing' + (o.name ? ': ' + o.name : ''), '#009AFF', 'The line crosses a mapped stream here. Snow bridges were not checked.'));
+  const fill = (rings, title, color, description) => rings.length && add({ type: 'Polygon', coordinates: rings }, { title, description, stroke: color, 'stroke-width': 1, 'stroke-opacity': .6, fill: color, 'fill-opacity': .35, class: 'Shape' });
+  fill(r.shapes.below, 'Below other slopes over 30 degrees (yellow)', '#FFE13C', 'Estimate, within a mile of the line. A slide from a slope over 30 degrees that is not in the day\'s problem list could reach here.');
+  fill(r.shapes.runout, 'Estimated runout from problem slopes (orange)', '#F7941E', `Estimate, within a mile of the line, for the ${d} forecast. Measured at a 24 degree angle down from the problem slopes. It is not from the avalanche center, and a large slide can run farther.`);
   const c = map.getCenter(), z = Math.max(11, Math.min(15, Math.round(map.getZoom())));
   return `https://caltopo.com/map.html#ll=${c.lat.toFixed(5)},${c.lng.toFixed(5)}&z=${z}&b=mbt&a=${layers.map(l => l.properties.alias).join(',')}&cl=${CT.pack({ cfglayers: layers, tour: F, area: [CT.area()] })}`;
 }

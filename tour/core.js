@@ -3,7 +3,7 @@
 (function (G) {
 'use strict';
 const C = 5, STEEP = 30, STEEP_MAX = 60, ALPHA = 24, FT = 3.28084;
-const MAX_KM2 = 170, S3 = 'https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/';
+const MAX_KM2 = 300, S3 = 'https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/';
 const DIRS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
 // Same elevation bands as the forecast map: treeline is an estimate, so bands overlap on purpose.
 const LOW = { lower: 0, middle: 7000, upper: 8000 }, HIGH = { lower: 8000, middle: 9000, upper: 20000 };
@@ -195,17 +195,38 @@ function clearance(bad, W, H) { // distance in metres to the nearest avoided cel
 // ---------- route finding: A* over position, heading and climbing or descending ----------
 const MV = [[-1, 0], [-2, 1], [-1, 1], [-1, 2], [0, 1], [1, 2], [1, 1], [2, 1], [1, 0], [2, -1], [1, -1], [1, -2], [0, -1], [-1, -2], [-1, -1], [-2, -1]];
 const TRANSITION = 900, UP = 0, DOWN = 1;
+function step(m, L, dz) { // cost of one move before the terrain preference, or -1 if it is too steep for climbing (m = UP) or descending
+  const sl = Math.atan(dz / L) / R;
+  if (m === UP) return sl > 14 || sl < -6 ? -1 : L + Math.max(dz, 0) * 6 + Math.max(0, sl - 8) ** 2 * L * .03 + Math.max(0, -dz) * 20;
+  return sl > 1.5 || sl < -22 ? -1 : L / 2.5 + (sl > -3 ? L * .8 : 0) + Math.max(0, -sl - 14) ** 2 * L * .02;
+}
+// Cost still to go from every cell, climbing or descending, if turning were free. It never overstates, so the search stays exact but looks at far less ground.
+function toGo(N, from, to) {
+  const { z, blk, mul, wet, w, h } = N, E = new Float32Array(w * h * 2).fill(Infinity), hp = new Heap(1 << 18); let stop = Infinity, K = Infinity;
+  const put = (s, d) => { d = Math.fround(d); if (d < E[s]) { E[s] = d; hp.push(d, s); } }; put(to * 2, 0); put(to * 2 + 1, 0);
+  while (hp.n) {
+    const s = hp.pop(), d = E[s]; if (hp.key > d) continue; if (d > stop) { K = d; break; }
+    const x = s >> 1, m = s & 1, a = x / w | 0, b = x - a * w; if (x === from && stop === Infinity) stop = d * 1.15 + 2 * TRANSITION;
+    put(s ^ 1, d + TRANSITION);
+    for (let q = 0; q < 16; q++) { // step back to where this cell could be entered from
+      const i = a - MV[q][0], j = b - MV[q][1]; if (i < 0 || j < 0 || i >= h || j >= w) continue; const n = i * w + j; if (blk[n] && n !== from) continue;
+      if (q & 1 && (blk[((i + a) >> 1) * w + ((j + b) >> 1)] || blk[((i + a + 1) >> 1) * w + ((j + b + 1) >> 1)])) continue;
+      const L = q & 1 ? 22.3607 : q & 2 ? 14.1421 : 10, c = step(m, L, z[x] - z[n]), u = mul[x]; if (c >= 0) put(n * 2 + m, d + c * u + L * (u - 1) * 2 + (wet[x] && !wet[n] ? 60 : 0));
+    }
+  }
+  if (K < Infinity) for (let i = 0; i < E.length; i++) if (E[i] > K) E[i] = K;
+  return E;
+}
 function solve(N, from, to, start) { // start: null, or {mode, head} carried over from the previous leg
   const { z, blk, mul, wet, w, h } = N, D = new Float32Array(w * h * 32).fill(Infinity), P = new Uint8Array(w * h * 32).fill(255), hp = new Heap(1 << 18);
-  const er = to / w | 0, ec = to - er * w, ez = z[to];
-  const est = n => { const r = n / w | 0, c = n - r * w; return Math.hypot(r - er, c - ec) * 4 * .97 + Math.max(0, ez - z[n]) * 1; };
-  const put = (s, d, p) => { if (d < D[s]) { D[s] = d; P[s] = p; hp.push(d + est(s >> 5), s); } };
+  const E = toGo(N, from, to), est = s => E[(s >> 5) * 2 + (s & 1)] * .9995;
+  const put = (s, d, p) => { d = Math.fround(d); if (d < D[s]) { D[s] = d; P[s] = p; const e = est(s); if (e < Infinity) hp.push(d + e, s); } };
   for (let k = 0; k < 16; k++) for (let m = 0; m < 2; m++) {
     let c = m ? TRANSITION : 0; if (start) { let t = Math.abs(k - start.head); t = Math.min(t, 16 - t); c = (m === start.mode ? 0 : TRANSITION) + t * t; }
     put(from * 32 + k * 2 + m, c, 254);
   }
   while (hp.n) {
-    const s = hp.pop(), n = s >> 5, d = D[s]; if (hp.key > d + est(n) + .5) continue;
+    const s = hp.pop(), n = s >> 5, d = D[s]; if (hp.key > d + est(s) + .5) continue;
     const m = s & 1, k = (s >> 1) & 15;
     if (n === to) { // walk back
       const path = []; let q = s;
@@ -219,20 +240,19 @@ function solve(N, from, to, start) { // start: null, or {mode, head} carried ove
       const a = i + MV[q][0], b = j + MV[q][1]; if (a < 0 || b < 0 || a >= h || b >= w) continue;
       const x = a * w + b; if (blk[x]) continue;
       if (q & 1 && (blk[((i + a) >> 1) * w + ((j + b) >> 1)] || blk[((i + a + 1) >> 1) * w + ((j + b + 1) >> 1)])) continue;
-      const L = q & 1 ? 22.3607 : q & 2 ? 14.1421 : 10, dz = z[x] - z[n], sl = Math.atan(dz / L) / R; let c;
-      if (m === UP) { if (sl > 14 || sl < -6) continue; c = L + Math.max(dz, 0) * 6 + Math.max(0, sl - 8) ** 2 * L * .03 + Math.max(0, -dz) * 20; }
-      else { if (sl > 1.5 || sl < -22) continue; c = L / 2.5 + (sl > -3 ? L * .8 : 0) + Math.max(0, -sl - 14) ** 2 * L * .02; }
+      const L = q & 1 ? 22.3607 : q & 2 ? 14.1421 : 10, c = step(m, L, z[x] - z[n]); if (c < 0) continue;
       const u = mul[x]; put(x * 32 + q * 2 + m, d + c * u + L * (u - 1) * 2 + 1.2 * t * t + (wet[x] && !wet[n] ? 60 : 0), k);
     }
   }
   return null;
 }
 
-function connected(blk, w, h, a, b) { // quick test before the full search: is there any open ground between the two at all?
+function reach(blk, w, h, a, b = -1) { // all open ground that can be reached from a, stopping early at b
   const seen = new Uint8Array(w * h), st = [a]; seen[a] = 1;
-  while (st.length) { const n = st.pop(); if (n === b) return true; const i = n / w | 0, j = n - i * w; for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) { const y = i + di, x = j + dj, m = y * w + x; if (y >= 0 && x >= 0 && y < h && x < w && !seen[m] && !blk[m]) { seen[m] = 1; st.push(m); } } }
-  return false;
+  while (st.length) { const n = st.pop(); if (n === b) break; const i = n / w | 0, j = n - i * w; for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) { const y = i + di, x = j + dj, m = y * w + x; if (y >= 0 && x >= 0 && y < h && x < w && !seen[m] && !blk[m]) { seen[m] = 1; st.push(m); } } }
+  return seen;
 }
+const connected = (blk, w, h, a, b) => !!reach(blk, w, h, a, b)[b]; // quick test before the full search
 
 function leastBlocked(blk, w, h, a, b) { // where does avoided terrain cut the way? Used only to point at it, never drawn as a line
   const D = new Float32Array(w * h).fill(Infinity), P = new Int32Array(w * h).fill(-1), hp = new Heap(); D[a] = 0; hp.push(0, a);
@@ -250,6 +270,32 @@ function simplify(p, tol) { const keep = new Uint8Array(p.length); keep[0] = kee
 function smooth(p, tol) { const q = simplify(p, tol), o = [q[0]]; for (let i = 1; i < q.length; i++) { const a = q[i - 1], b = q[i], t = Math.min(.25, 8 / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1)); if (i > 1) o.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); if (i < q.length - 1) o.push([b[0] - (b[0] - a[0]) * t, b[1] - (b[1] - a[1]) * t]); } o.push(q[q.length - 1]); return o; }
 function dense(p, step) { const o = []; for (let i = 1; i < p.length; i++) { const [a, b] = p[i - 1], [c, d] = p[i], L = Math.hypot(c - a, d - b), m = Math.max(1, Math.ceil(L / step)); for (let t = 0; t < m; t++) o.push([a + (c - a) * t / m, b + (d - b) * t / m, L / m]); } o.push([...p[p.length - 1], 0]); return o; }
 
+// Outlines of part of the hazard grid near the line, for maps that can only take shapes. 10 m cells; a cell counts if any part of it does.
+const NEAR = 1600;
+function outlines(g, line, test) {
+  const w = g.W / 2, h = g.H / 2, near = new Float32Array(w * h).fill(1e6), on = new Uint8Array(w * h);
+  for (const [x, y] of line) near[Math.min(h - 1, Math.max(0, Math.floor((g.y1 - y) / 10))) * w + Math.min(w - 1, Math.max(0, Math.floor((x - g.x0) / 10)))] = 0;
+  const D = 10 * Math.SQRT2; // two sweeps give the distance to the line
+  for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) { const n = i * w + j; let v = near[n]; if (j) v = Math.min(v, near[n - 1] + 10); if (i) { v = Math.min(v, near[n - w] + 10); if (j) v = Math.min(v, near[n - w - 1] + D); if (j < w - 1) v = Math.min(v, near[n - w + 1] + D); } near[n] = v; }
+  for (let i = h - 1; i >= 0; i--) for (let j = w - 1; j >= 0; j--) { const n = i * w + j; let v = near[n]; if (j < w - 1) v = Math.min(v, near[n + 1] + 10); if (i < h - 1) { v = Math.min(v, near[n + w] + 10); if (j < w - 1) v = Math.min(v, near[n + w + 1] + D); if (j) v = Math.min(v, near[n + w - 1] + D); } near[n] = v; }
+  for (let i = 1; i < h - 1; i++) for (let j = 1; j < w - 1; j++) { const n = i * w + j, a = 2 * i * g.W + 2 * j; if (near[n] <= NEAR && (test(g.flag[a]) || test(g.flag[a + 1]) || test(g.flag[a + g.W]) || test(g.flag[a + g.W + 1]))) on[n] = 1; }
+  for (const [v, min] of [[0, 30], [1, 15]]) { // fill small holes first, then drop specks
+    const seen = new Uint8Array(w * h);
+    for (let s = w + 1; s < w * h; s++) if (on[s] === v && !seen[s]) { const st = [s], all = []; let edge = false; seen[s] = 1; while (st.length) { const n = st.pop(), j = n % w; if (all.length <= min) all.push(n); if (n < w || n >= w * (h - 1) || !j || j === w - 1) { edge = true; continue; } for (const m of [n - 1, n + 1, n - w, n + w]) if (!seen[m] && on[m] === v) { seen[m] = 1; st.push(m); } } if (all.length <= min && !edge) for (const n of all) on[n] = 1 - v; }
+  }
+  // walk the edges with the shaded side on the right, so outer rings and holes turn opposite ways
+  const W1 = w + 1, next = new Map(), add = (a, b) => { const l = next.get(a); if (l) l.push(b); else next.set(a, [b]); };
+  for (let i = 1; i < h - 1; i++) for (let j = 1; j < w - 1; j++) { const n = i * w + j, c = i * W1 + j; if (!on[n]) continue; if (!on[n - w]) add(c, c + 1); if (!on[n + 1]) add(c + 1, c + 1 + W1); if (!on[n + w]) add(c + 1 + W1, c + W1); if (!on[n - 1]) add(c + W1, c); }
+  const rings = [];
+  for (const [start, l] of next) while (l.length) {
+    const r = [start]; let a = start, b = l.pop();
+    while (b !== start) { r.push(b); const o = next.get(b); let k = 0; if (o.length > 1) { const d = b - a, right = d === 1 ? W1 : d === W1 ? -1 : d === -1 ? -W1 : 1; k = Math.max(0, o.indexOf(b + right)); } a = b; b = o.splice(k, 1)[0]; }
+    const p = r.map(n => [g.x0 + n % W1 * 10, g.y1 - (n / W1 | 0) * 10]), m = p.length >> 1, q = [...simplify(p.slice(0, m + 1), 12), ...simplify([...p.slice(m), p[0]], 12).slice(1)];
+    if (q.length > 3) rings.push(q.map(([x, y]) => toLL(x, y).map(v => +v.toFixed(4))));
+  }
+  return rings;
+}
+
 const inRings = (rings, x, y) => { let c = false; for (const r of rings) for (let k = 0, m = r.length - 2; k < r.length; m = k, k += 2) if ((r[k + 1] > y) !== (r[m + 1] > y) && x < r[k] + (y - r[k + 1]) / (r[m + 1] - r[k + 1]) * (r[m] - r[k])) c = !c; return c; };
 
 /* plan({points:[{name,lon,lat}...], problems:[{name,location:[...]}]}, {tiles, water, zone}, GeoTIFF, say)
@@ -263,7 +309,7 @@ async function plan(q, data, GeoTIFF, say = () => {}, dem = null) {
   }
   for (let i = 1; i < pts.length; i++) if (Math.hypot(pts[i].xy[0] - pts[i - 1].xy[0], pts[i].xy[1] - pts[i - 1].xy[1]) < 30) fail(`${pts[i - 1].name} and ${pts[i].name} are in the same place.`);
   const xs = pts.map(p => p.xy[0]), ys = pts.map(p => p.xy[1]), size = m => (Math.max(...xs) - Math.min(...xs) + 2 * m) * (Math.max(...ys) - Math.min(...ys) + 2 * m) / 1e6;
-  if (size(1500) > MAX_KM2) fail('These points are too far apart for one line. Keep the whole tour within about 6 miles by 6 miles, or plan it in parts.');
+  if (size(1500) > MAX_KM2) fail('These points are too far apart for one line. Keep the whole tour within about 8 miles by 8 miles, or plan it in parts.');
   let res = null, seen = null;
   for (const m of [2000, 4000]) {
     if (m > 2000 && size(m) > MAX_KM2) break;
@@ -287,17 +333,23 @@ async function attempt(q, pts, box, data, zr, say, dem) {
     N.z[n] = e / 4; why[n] = f; N.blk[n] = f & (avoid | F.WATER | F.OUTSIDE) ? 1 : 0;
     N.mul[n] = 1 + 2.5 * oh / 4 + 1.5 * Math.max(0, 1 - cl / 120) + 1.5 * Math.max(0, Math.min(1, (sl / 4 - 24) / 6));
   }
-  const grid = { ...g, flag, prob }, notes = [], node = [];
+  const grid = { ...g, flag, prob }, notes = [], node = [], stuck = [];
   // open the shoreline around each point, then check that each point is on ground the line may use
   for (const p of pts) {
     const r = Math.floor((g.y1 - p.xy[1]) / 10), c = Math.floor((p.xy[0] - g.x0) / 10);
     for (let i = r - 2; i <= r + 2; i++) for (let j = c - 2; j <= c + 2; j++) if (i >= 0 && j >= 0 && i < h && j < w && !(why[i * w + j] & (avoid | F.OUTSIDE))) N.blk[i * w + j] = 0;
     let best = -1, bd = 45; for (let i = r - 4; i <= r + 4; i++) for (let j = c - 4; j <= c + 4; j++) if (i >= 0 && j >= 0 && i < h && j < w && !N.blk[i * w + j]) { const d = i === r && j === c ? 0 : Math.hypot(g.x0 + j * 10 + 5 - p.xy[0], g.y1 - i * 10 - 5 - p.xy[1]); if (d < bd) { bd = d; best = i * w + j; } }
     const at = why[r * w + c];
-    if (best < 0) return { ok: false, final: true, grid, reason: `${p.name} is ${at & F.PROBLEM ? 'on one of today’s problem slopes' : at & F.STEEP ? 'on a slope over 30°' : at & F.RUNOUT ? 'in the estimated runout below one of today’s problem slopes' : at & F.WATER ? 'out on a lake' : 'on ground the line can’t use'}. Move it and try again.`, blocks: [{ lon: p.lon, lat: p.lat, kind: at & F.PROBLEM ? 'problem' : at & F.RUNOUT ? 'runout' : 'steep' }] };
+    if (best < 0) { stuck.push({ p, r, c, why: at & F.PROBLEM ? 'on one of today’s problem slopes' : at & F.STEEP ? 'on a slope over 30°' : at & F.RUNOUT ? 'in the estimated runout below one of today’s problem slopes' : at & F.WATER ? 'out on a lake' : 'on ground the line can’t use', kind: at & F.PROBLEM ? 'problem' : at & F.RUNOUT ? 'runout' : at & F.STEEP ? 'steep' : at & F.WATER ? 'water' : 'steep' }); node.push(-1); continue; }
     if (bd > 0) { notes.push(`${p.name} sits on or right next to avoided terrain, so the line stops about ${Math.round(bd * FT / 10) * 10} ft from it.`); p.xy = [g.x0 + (best % w) * 10 + 5, g.y1 - (best / w | 0) * 10 - 5]; }
     if (at & F.WATER) notes.push(`${p.name} is at the edge of a lake. Ice was not checked.`);
     node.push(best);
+  }
+  if (stuck.length) { // name every such point at once, with the nearest open ground that the other points can reach
+    const from = node.find(n => n >= 0), open = from === undefined ? null : reach(N.blk, w, h, from), moves = [];
+    for (const { p, r, c } of stuck) { let b = -1, bd = 80; for (let i = Math.max(0, r - 80); open && i <= Math.min(h - 1, r + 80); i++) for (let j = Math.max(0, c - 80); j <= Math.min(w - 1, c + 80); j++) { const n = i * w + j, d = Math.hypot(i - r, j - c); if (d < bd && open[n] && clear[2 * i * W + 2 * j] >= 20) { bd = d; b = n; } }
+      if (b >= 0) { const i = b / w | 0, j = b - i * w, [lon, lat] = toLL(g.x0 + j * 10 + 5, g.y1 - i * 10 - 5); moves.push({ name: p.name, lon, lat, ft: Math.max(10, Math.round(bd * 10 * FT / 10) * 10), dir: DIRS[Math.round((Math.atan2(j - c, r - i) / R + 360) / 45) % 8] }); } }
+    return { ok: false, final: true, grid, reason: stuck.map(({ p, why }) => `“${p.name}” is ${why}.`).join(' '), moves, blocks: stuck.map(({ p, kind }) => ({ lon: p.lon, lat: p.lat, kind })) };
   }
   let carry = null; const states = [], legEnd = [];
   for (let k = 1; k < node.length; k++) {
@@ -338,7 +390,8 @@ async function attempt(q, pts, box, data, zr, say, dem) {
       dist += p[2];
     }
   });
-  return { ok: true, grid, notes, box,
+  const walk = good.flatMap(r => dense(r.p, 10)), shapes = { runout: outlines(grid, walk, f => f & F.RUNOUT), below: outlines(grid, walk, f => f & F.OVERHEAD && !(f & F.RUNOUT)) };
+  return { ok: true, grid, notes, box, shapes,
     runs: good.map(r => ({ mode: r.mode ? 'down' : 'up', line: r.p.map(p => toLL(...p).map(v => +v.toFixed(6))) })),
     stats: { miles: dist / 1609.344, up, down, high: hi, maxSlope, nearFt: near * FT, coarseFt: coarseM * FT, transitions: changes,
       overhead: over.map(o => ({ ft: o.len * FT, lo: o.lo, hi: o.hi, ll: toLL(o.pts[o.pts.length >> 1][0], o.pts[o.pts.length >> 1][1]), from: o.from, to: o.to })), streams: crossed.map(({ name, ll }) => ({ name, ll })) },

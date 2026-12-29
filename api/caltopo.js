@@ -1,6 +1,7 @@
 // Reads the named tour points from a CalTopo map that anyone with its link can view.
 // Browsers may not read caltopo.com from another site, so this one step runs on Vercel. It returns only the points, and stores nothing.
-const NAME = /^\s*(start|end|finish|destination|mid[\s-]?(point)?)[\s#-]*\d*\s*$/i, OURS = /^(skins o(n|ff)|check: below)/i;
+// Start, End, and stops in numbered order under any short name: Midpoint 1, w1, WP 2, or just 3. A marker with an ordinary name, such as Parking, is left out.
+const NAME = /^\s*(start|z?end|finish|destination|mid[\s-]?(point)?)[\s#.-]*\d*\s*$|^\s*[a-z]{0,12}[\s#.-]*\d{1,2}\s*$/i, OURS = /^(skins o(n|ff)|check: below|creek crossing)/i;
 module.exports = async (req, res) => {
   const id = String(req.query.id || '').toUpperCase(), send = (code, body) => { res.setHeader('Cache-Control', 'no-store'); res.status(code).json(body); };
   if (!/^[A-Z0-9]{3,10}$/.test(id)) return send(400, { error: 'link' });
