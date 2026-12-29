@@ -88,7 +88,7 @@ async function read() {
     unused = j.unused || []; render(); fit(pts.map(p => [p.lat, p.lon])); draw();
   } catch (e) { if (id !== job) return; done(); if (!e.plain) console.warn(e); show(`<div class="note red"><p>${esc(e.plain || 'Something went wrong. Try again.')}</p></div>`); }
 }
-const fit = a => map.fitBounds(L.latLngBounds(a).pad(.15), { maxZoom: 16 });
+const fit = a => map.fitBounds(L.latLngBounds(a).pad(.15), { maxZoom: 16, animate: false }); // no animation: it stalls when the tab is in the background
 
 // ---------- drawing ----------
 const busy = t => { $('busy').hidden = false; $('busy').firstChild.textContent = t; $('read').disabled = true; $('redraw').disabled = true; }, done = () => { $('busy').hidden = true; $('read').disabled = false; $('redraw').disabled = false; };
@@ -159,7 +159,7 @@ function caltopo() { // CalTopo opens whatever map objects its link carries, so 
   const fill = (rings, title, color, description) => rings.length && add({ type: 'Polygon', coordinates: stitch(rings) }, { title, description, stroke: color, 'stroke-width': 1, 'stroke-opacity': 0, fill: color, 'fill-opacity': .35, class: 'Shape' });
   fill(r.shapes.below, 'Below other slopes over 30 degrees (yellow)', '#FFE13C', 'Estimate, within a mile of the line. A slide from a slope over 30 degrees that is not in the day\'s problem list could reach here.');
   fill(r.shapes.runout, 'Estimated runout from problem slopes (light orange)', '#F7941E', `Estimate, within a mile of the line, for the ${d} forecast. Measured at a 24 degree angle down from the problem slopes. It is not from the avalanche center, and a large slide can run farther.`);
-  const c = map.getCenter(), z = Math.max(11, Math.min(15, Math.round(map.getZoom())));
+  const b = L.latLngBounds(line.map(([o, a]) => [a, o])), c = b.getCenter(), z = Math.max(11, Math.min(15, Math.floor(map.getBoundsZoom(b))));
   return `https://caltopo.com/map.html#ll=${c.lat.toFixed(5)},${c.lng.toFixed(5)}&z=${z}&b=mbt&a=${layers.map(l => l.properties.alias).join(',')}&cl=${CT.pack({ cfglayers: layers, tour: F, area: [CT.area()] })}`;
 }
 function gpx() {
