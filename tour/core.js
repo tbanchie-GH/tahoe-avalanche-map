@@ -8,7 +8,7 @@ const DIRS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', '
 // Same elevation bands as the forecast map: treeline is an estimate, so bands overlap on purpose.
 const LOW = { lower: 0, middle: 7000, upper: 8000 }, HIGH = { lower: 8000, middle: 9000, upper: 20000 };
 const F = { STEEP: 1, PROBLEM: 2, RUNOUT: 4, OVERHEAD: 8, WATER: 16, OUTSIDE: 32 };
-const fail = m => { const e = Error(m); e.plain = true; throw e; };
+const fail = (m, at) => { const e = Error(m); e.plain = true; e.at = at; throw e; };
 
 // ---------- UTM (GRS80) ----------
 const a0 = 6378137, f0 = 1 / 298.257222101, k0 = 0.9996, e2 = f0 * (2 - f0), ep2 = e2 / (1 - e2), R = Math.PI / 180;
@@ -257,7 +257,10 @@ const inRings = (rings, x, y) => { let c = false; for (const r of rings) for (le
 async function plan(q, data, GeoTIFF, say = () => {}, dem = null) {
   const zr = data.zone.map(r => r.flatMap(([o, a]) => toUTM(o, a))), pts = q.points.map(p => ({ ...p, xy: toUTM(p.lon, p.lat) }));
   if (pts.length < 2) fail('Set a start and an end first.');
-  for (const p of pts) if (!inRings(zr, ...p.xy)) fail(`${p.name} is outside the Sierra Avalanche Center forecast area, so there is no forecast to check it against.`);
+  for (const p of pts) if (!inRings(zr, ...p.xy)) {
+    let d = 1e12; for (const r of zr) for (let i = 2; i < r.length; i += 2) { const X = r[i] - r[i - 2], Y = r[i + 1] - r[i - 1], u = p.xy[0] - r[i - 2], v = p.xy[1] - r[i - 1], t = Math.max(0, Math.min(1, (u * X + v * Y) / (X * X + Y * Y || 1))); d = Math.min(d, Math.hypot(u - t * X, v - t * Y)); }
+    const ft = d * FT; fail(`“${p.name}” is about ${ft < 5000 ? Math.max(100, Math.round(ft / 100) * 100).toLocaleString('en-US') + ' ft' : (ft / 5280).toFixed(1) + ' miles'} outside the Sierra Avalanche Center forecast area, so there is no forecast to check that part against. Move it inside the dashed line on the map, or remove it.`, { name: p.name, lon: p.lon, lat: p.lat });
+  }
   for (let i = 1; i < pts.length; i++) if (Math.hypot(pts[i].xy[0] - pts[i - 1].xy[0], pts[i].xy[1] - pts[i - 1].xy[1]) < 30) fail(`${pts[i - 1].name} and ${pts[i].name} are in the same place.`);
   const xs = pts.map(p => p.xy[0]), ys = pts.map(p => p.xy[1]), size = m => (Math.max(...xs) - Math.min(...xs) + 2 * m) * (Math.max(...ys) - Math.min(...ys) + 2 * m) / 1e6;
   if (size(1500) > MAX_KM2) fail('These points are too far apart for one line. Keep the whole tour within about 6 miles by 6 miles, or plan it in parts.');

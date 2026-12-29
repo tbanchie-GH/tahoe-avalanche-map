@@ -4,7 +4,7 @@ window.TourUI = (() => {
 const $ = i => document.getElementById(i), esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`), nf = n => Math.round(n).toLocaleString('en-US'), r10 = n => nf(Math.round(n / 10) * 10);
 const DN = ['Not rated', 'Low', 'Moderate', 'Considerable', 'High', 'Extreme'], COLORS = ['A200FF', 'FF3D00', '00A89D', '0066FF', '8B4513'], LA = { timeZone: 'America/Los_Angeles' };
 const time = z => new Date(z).toLocaleString('en-US', { ...LA, weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-let P = null, layers = [], pts = { Start: null, mids: [], End: null }, adding = false, edited = false, job = 0, last = null, worker = null, map = null, drawn, pins, key, shade = null, Shade, FLAGS, ready = null;
+let P = null, layers = [], pts = [], unused = [], adding = false, edited = false, job = 0, last = null, worker = null, map = null, drawn, pins, key, shade = null, Shade, FLAGS, ready = null;
 
 // ---------- map, loaded only when the section comes near the screen ----------
 const script = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.append(s); });
@@ -16,7 +16,7 @@ const setup = () => ready ||= (async () => {
   L.control.layers({ 'Topo map': topo, 'Satellite': usgs('USGSImageryOnly') }, null, { position: 'topright' }).addTo(map); L.control.scale().addTo(map);
   drawn = L.layerGroup().addTo(map); pins = L.layerGroup().addTo(map); makeShade();
   key = L.control({ position: 'bottomright' }); key.onAdd = () => { const d = L.DomUtil.create('div'); d.id = 'key'; d.hidden = true; return d; }; key.addTo(map);
-  map.on('click', e => { map.scrollWheelZoom.enable(); const p = { lat: e.latlng.lat, lon: e.latlng.lng }; if (!pts.Start) pts.Start = p; else if (!pts.End) pts.End = p; else if (adding) { pts.mids.push(p); adding = false; } else return; touched(); });
+  map.on('click', e => { map.scrollWheelZoom.enable(); const p = { lat: e.latlng.lat, lon: e.latlng.lng }; if (!pts.length) pts.push({ name: 'Start', ...p }); else if (pts.length === 1) pts.push({ name: 'End', ...p }); else if (adding) { pts.splice(-1, 0, { name: next('Midpoint'), ...p }); adding = false; } else return; touched(); });
   map.getContainer().addEventListener('mouseleave', () => map.scrollWheelZoom.disable());
   fetch('/tour/data.json').then(r => r.json()).then(d => L.polygon(d.zone.map(r => r.map(([o, a]) => [a, o])), { color: '#241a36', weight: 2, dashArray: '6 5', fill: false, interactive: false }).addTo(map)).catch(() => {});
   render();
@@ -40,20 +40,20 @@ const makeShade = () => { Shade = L.GridLayer.extend({ // colours each screen pi
 }); };
 
 // ---------- points ----------
-const list = () => [...(pts.Start ? [{ name: 'Start', ...pts.Start }] : []), ...pts.mids.map((p, i) => ({ name: `Midpoint ${i + 1}`, ...p })), ...(pts.End ? [{ name: 'End', ...pts.End }] : [])];
-function setPoint(name, p) { if (name === 'Start' || name === 'End') pts[name] = p; else { const i = +name.split(' ')[1] - 1; if (p) pts.mids[i] = p; else pts.mids.splice(i, 1); } }
+// pts is the tour in order: the first point is the start, the last is the end, and everything between is a stop.
+const MAX = 10, next = k => { let n = k === 'End' && !pts.some(p => /^end$/i.test(p.name)) ? '' : 1; if (k === 'End' && n) n = 2; while (pts.some(p => p.name.toLowerCase() === `${k} ${n}`.trim().toLowerCase())) n++; return `${k} ${n}`.trim(); };
 const touched = () => { edited = true; reset(); render(); };
 function render() {
   if (!map) return; pins.clearLayers(); $('pts').innerHTML = '';
-  for (const p of list()) {
-    const cls = p.name.split(' ')[0], tx = cls === 'Midpoint' ? p.name.split(' ')[1] : cls[0];
-    L.marker([p.lat, p.lon], { draggable: true, title: p.name, alt: p.name, icon: L.divIcon({ className: '', iconSize: [26, 26], html: `<div class="dot ${cls}">${tx}</div>` }) }).on('dragend', e => { const q = e.target.getLatLng(); setPoint(p.name, { lat: q.lat, lon: q.lng }); touched(); }).addTo(pins);
-    const li = document.createElement('li'); li.innerHTML = `<span class="dot ${cls}" aria-hidden="true">${tx}</span><span>${p.name}</span><button aria-label="Remove ${p.name}">Remove</button>`;
-    li.querySelector('button').onclick = () => { setPoint(p.name, null); touched(); }; $('pts').append(li);
-  }
-  const both = pts.Start && pts.End; if (!both) adding = false;
-  $('hint').textContent = !pts.Start ? 'Or skip CalTopo and click this map to set your start.' : !pts.End ? 'Now click where you want to end.' : adding ? 'Click the map to place the midpoint.' : 'Drag a point to move it.';
-  $('edit').hidden = !pts.Start; $('mid').disabled = !both || pts.mids.length > 7; $('mid').setAttribute('aria-pressed', adding); $('redraw').hidden = !both || !edited;
+  pts.forEach((p, i) => {
+    const cls = !i ? 'Start' : i === pts.length - 1 ? 'End' : 'Stop', tx = cls === 'Stop' ? i : cls[0], nm = esc(p.name);
+    L.marker([p.lat, p.lon], { draggable: true, title: p.name, alt: p.name, icon: L.divIcon({ className: '', iconSize: [26, 26], html: `<div class="dot ${cls}">${tx}</div>` }) }).on('dragend', e => { const q = e.target.getLatLng(); p.lat = q.lat; p.lon = q.lng; touched(); }).addTo(pins);
+    const li = document.createElement('li'); li.innerHTML = `<span class="dot ${cls}" aria-hidden="true">${tx}</span><span>${nm}</span>${i > 1 ? `<button class="up" aria-label="Move ${nm} earlier">Earlier</button>` : ''}<button class="rm" aria-label="Remove ${nm}">Remove</button>`;
+    li.querySelector('.rm').onclick = () => { pts.splice(i, 1); touched(); }; const up = li.querySelector('.up'); if (up) up.onclick = () => { [pts[i - 1], pts[i]] = [pts[i], pts[i - 1]]; touched(); }; $('pts').append(li);
+  });
+  const both = pts.length > 1; if (!both) adding = false;
+  $('hint').textContent = !pts.length ? 'Or skip CalTopo and click this map to set your start.' : !both ? 'Now click where you want to end.' : adding ? 'Click the map to place the midpoint.' : `The line visits your points in this order. Drag a point to move it.${unused.length ? ` Markers not used: ${unused.join(', ')}.` : ''}`;
+  $('edit').hidden = !pts.length; $('mid').disabled = !both || pts.length >= MAX; $('loop').disabled = pts.length >= MAX; $('mid').setAttribute('aria-pressed', adding); $('redraw').hidden = !both || !edited;
   map.getContainer().style.cursor = both && !adding ? '' : 'crosshair';
 }
 function reset() { job++; if (worker && !$('busy').hidden) { worker.terminate(); worker = null; } $('busy').hidden = true; $('read').disabled = false; last = null; $('out').hidden = true; if (!map) return; drawn.clearLayers(); if (shade) { shade.remove(); shade = null; } key.getContainer().hidden = true; }
@@ -65,11 +65,17 @@ function mapId(v) {
   if (/caltopo\.com\/map\.html/i.test(v)) oops('That map isn’t saved yet. Save it in CalTopo, then copy its new link. It looks like caltopo.com/m/ABC12.');
   oops('Paste the link of your saved CalTopo map. It looks like caltopo.com/m/ABC12.');
 }
+// A map can have several ends, such as End and End 2: the tour carries on through each, and the last one is the finish.
+// Midpoints keep their order and so do ends. How they mix is whichever makes the shortest trip; the page shows the order and lets people change it.
 function take(a) {
-  const one = re => a.filter(p => re.test(p.name)), s = one(/^start$/i), e = one(/^(end|finish|destination)$/i), m = one(/^mid/i).sort((x, y) => (+x.name.match(/\d+/) || 0) - (+y.name.match(/\d+/) || 0)), c = p => ({ lat: p.lat, lon: p.lon });
+  const num = p => +(p.name.match(/\d+/) || [1])[0], pick = re => a.filter(p => re.test(p.name)).sort((x, y) => num(x) - num(y)), s = pick(/^start/i), e = pick(/^(end|finish|dest)/i), m = pick(/^mid/i);
   if (!s.length || !e.length) oops(`That map has no marker named ${!s.length && !e.length ? 'Start or End' : !s.length ? 'Start' : 'End'}. Name your markers in CalTopo, then read the map again.`);
-  if (s.length > 1 || e.length > 1) oops('That map has more than one Start or End. Keep one of each, then read the map again.'); if (m.length > 8) oops('That map has more than 8 midpoints. Remove some, then read the map again.');
-  pts = { Start: c(s[0]), mids: m.map(c), End: c(e[0]) }; edited = false; adding = false;
+  if (s.length > 1) oops('That map has more than one Start. Keep one, then read the map again.'); if (1 + m.length + e.length > MAX) oops(`That map has more than ${MAX} tour points. Remove some, then read the map again.`);
+  for (const l of [m, e]) for (let i = 1; i < l.length; i++) if (num(l[i]) === num(l[i - 1])) oops(`“${l[i - 1].name}” and “${l[i].name}” have the same number, so their order isn’t clear. Number them, such as Midpoint 1 and Midpoint 2, then read the map again.`);
+  const last = e[e.length - 1], ends = e.slice(0, -1), len = (p, q) => Math.hypot((p.lon - q.lon) * Math.cos(p.lat * Math.PI / 180), p.lat - q.lat);
+  let best = null; const walk = (i, j, o, d) => { const p = o[o.length - 1]; if (best && d >= best.d) return; if (i === m.length && j === ends.length) { d += len(p, last); if (!best || d < best.d) best = { d, o: [...o, last] }; return; }
+    if (i < m.length) walk(i + 1, j, [...o, m[i]], d + len(p, m[i])); if (j < ends.length) walk(i, j + 1, [...o, ends[j]], d + len(p, ends[j])); };
+  walk(0, 0, [s[0]], 0); pts = best.o.map(p => ({ name: p.name, lat: p.lat, lon: p.lon })); edited = false; adding = false;
 }
 async function read() {
   reset(); const id = job; let mid;
@@ -79,7 +85,7 @@ async function read() {
     if (r?.status === 404 && j?.error === 'closed') oops('CalTopo won’t show that map. Check the link, and in CalTopo set the map’s sharing to URL so anyone with the link can view it.');
     if (!r?.ok || !j) oops('CalTopo didn’t answer. Try again in a minute, or click your points on this map instead.');
     take(j.points); try { localStorage.tourMap = 'https://caltopo.com/m/' + mid; } catch {} $('read').textContent = 'Read the map again and redraw';
-    render(); fit(list().map(p => [p.lat, p.lon])); draw();
+    unused = j.unused || []; render(); fit(pts.map(p => [p.lat, p.lon])); draw();
   } catch (e) { if (id !== job) return; done(); if (!e.plain) console.warn(e); show(`<div class="note red"><p>${esc(e.plain || 'Something went wrong. Try again.')}</p></div>`); }
 }
 const fit = a => map.fitBounds(L.latLngBounds(a).pad(.15), { maxZoom: 16 });
@@ -87,10 +93,10 @@ const fit = a => map.fitBounds(L.latLngBounds(a).pad(.15), { maxZoom: 16 });
 // ---------- drawing ----------
 const busy = t => { $('busy').hidden = false; $('busy').firstChild.textContent = t; $('read').disabled = true; $('redraw').disabled = true; }, done = () => { $('busy').hidden = true; $('read').disabled = false; $('redraw').disabled = false; };
 function draw() {
-  if (!P || new Date(P.expires_time) <= new Date()) return; reset(); const id = ++job, q = { id, points: list(), problems: P.probs.map(p => ({ name: p.name, location: p.location })) };
+  if (!P || new Date(P.expires_time) <= new Date()) return; reset(); const id = ++job, q = { id, points: pts.map(p => ({ ...p })), problems: P.probs.map(p => ({ name: p.name, location: p.location })) };
   busy('Starting'); worker ||= new Worker('/tour/worker.js');
   worker.onerror = () => { done(); worker = null; show('<div class="note red"><p>The line could not be worked out on this device. Reload the page and try again.</p></div>'); };
-  worker.onmessage = ({ data: m }) => { if (m.id !== job) return; if (m.say) { $('busy').firstChild.textContent = m.say; return; } done(); if (m.error) { console.warn(m.detail); show(`<div class="note red"><p>${esc(m.error)}</p></div>`); } else result(m.result, q); };
+  worker.onmessage = ({ data: m }) => { if (m.id !== job) return; if (m.say) { $('busy').firstChild.textContent = m.say; return; } done(); if (m.error) { console.warn(m.detail); if (m.at) { spot([m.at.lon, m.at.lat], '#ed1c24', m.at.name); fit([...pts, m.at].map(p => [p.lat, p.lon])); } show(`<div class="note red"><p>${esc(m.error)}</p></div>`); } else result(m.result, q); };
   worker.postMessage(q);
 }
 const show = h => { $('out').innerHTML = h; $('out').hidden = false; $('out').focus({ preventScroll: true }); $('out').scrollIntoView({ block: 'nearest' }); };
@@ -152,8 +158,8 @@ function gpx() {
 
 // ---------- start ----------
 $('go').onsubmit = e => { e.preventDefault(); read(); };
-$('mid').onclick = () => { adding = !adding; render(); }; $('loop').onclick = () => { pts.End = { ...pts.Start, lat: pts.Start.lat + .00006 }; adding = !pts.mids.length; touched(); };
-$('clear').onclick = () => { pts = { Start: null, mids: [], End: null }; edited = false; reset(); render(); }; $('redraw').onclick = draw;
+$('mid').onclick = () => { adding = !adding; render(); }; $('loop').onclick = () => { pts.push({ name: next('End'), lat: pts[0].lat + .00006, lon: pts[0].lon }); if (pts.length === 2) adding = true; touched(); };
+$('clear').onclick = () => { pts = []; unused = []; edited = false; reset(); render(); }; $('redraw').onclick = draw;
 try { $('link').value = localStorage.tourMap || ''; } catch {}
 new IntersectionObserver((e, o) => { if (e.some(x => x.isIntersecting)) { o.disconnect(); setup().catch(() => { $('hint').textContent = 'The map could not be loaded. Reload the page to try again.'; }); } }, { rootMargin: '600px' }).observe($('tour'));
 return { forecast(p, l) { const old = P?.published_time; P = p; layers = l; if (!p || (old && old !== p.published_time)) reset(); } };
