@@ -149,7 +149,7 @@ function caltopo() { // CalTopo opens whatever map objects its link carries, so 
   q.points.forEach(p => mk([p.lon, p.lat], p.name, '#FF0000')); r.stats.transitions.forEach(t => mk(t.ll, t.to === 'down' ? 'Skins off' : 'Skins on', '#0055FF', `About ${r10(t.ft)} ft`));
   r.stats.overhead.forEach(o => mk(o.ll, 'Check: below 30+ degree slopes', '#FFAA00', `About ${r10(Math.max(10, o.ft))} ft of the line here is below slopes over 30 degrees that are not in the day's problem list.`));
   const c = map.getCenter(), z = Math.max(11, Math.min(15, Math.round(map.getZoom())));
-  return `https://caltopo.com/map.html#ll=${c.lat.toFixed(5)},${c.lng.toFixed(5)}&z=${z}&b=mbt&a=${layers.map(l => l.properties.alias).join(',')}&cl=${encodeURIComponent(JSON.stringify({ cfglayers: layers, tour: F }))}`;
+  return `https://caltopo.com/map.html#ll=${c.lat.toFixed(5)},${c.lng.toFixed(5)}&z=${z}&b=mbt&a=${layers.map(l => l.properties.alias).join(',')}&cl=${CT.pack({ cfglayers: layers, tour: F, area: [CT.area()] })}`;
 }
 function gpx() {
   const { r, q } = last, w = (ll, n) => `<wpt lat="${ll[1].toFixed(6)}" lon="${ll[0].toFixed(6)}"><name>${esc(n)}</name></wpt>`;
