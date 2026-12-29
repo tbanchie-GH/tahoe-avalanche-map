@@ -141,7 +141,7 @@ function make(p){
   const day=new Date(p.published_time).toLocaleDateString('en-CA',LA);
   const f=p.probs.map((x,i)=>({type:'Feature',id:crypto.randomUUID(),geometry:null,properties:{title:`${day} ${x.name} (${CN[i%5]})`,alias:alias(x.location,COLORS[i%5]),class:'ConfiguredLayer'}}));
   // Extra terrain for planning, under the problem colors. Not tied to the day's forecast.
-  const more=[['Slopes 27 to 30 degrees (light gray)','sc_s27-30fcA9A3B5'],['All slopes over 30 degrees (dark gray)','sc_s30-90fc3F3A4A']].map(([title,alias])=>({type:'Feature',id:crypto.randomUUID(),geometry:null,properties:{title,alias,class:'ConfiguredLayer'}}));f.unshift(...more);
+  const more=[['Slopes 27 to 30 degrees (light gray)','sc_s27-30e0-20000fcA9A3B5'],['All slopes over 30 degrees (dark gray)','sc_s30-90e0-20000fc3F3A4A']].map(([title,alias])=>({type:'Feature',id:crypto.randomUUID(),geometry:null,properties:{title,alias,class:'ConfiguredLayer'}}));f.unshift(...more);
   const edge=area(),head='https://caltopo.com/map.html#ll=39.32,-120.33&z=11&b=mbt&a='+f.map(l=>l.properties.alias).join(',')+'&cl=',cl={cfglayers:f,area:[edge]},url=head+pack(cl);
   const login='https://caltopo.com/account/login?url='+encodeURIComponent(head+JSON.stringify(cl)).replace(/%2C/g,',').replace(/%3A/g,':');
   return{day,layers:f,url,login:login.length<7000?login:url,file:JSON.stringify({type:'FeatureCollection',features:[...f,edge]},null,1)}}
